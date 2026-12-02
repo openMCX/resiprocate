@@ -281,6 +281,10 @@ class DnsStub : public ExternalDnsHandler
             void followCname(const unsigned char* aptr, const unsigned char*abuf, const int alen, bool& bGotAnswers, bool& bDeleteThis, Data& targetToQuery);
 
          private:
+            // Answers an A query from the hosts file; true when the target is there (the query is then done and
+            // deleted).
+            bool answerFromHostFile();
+
             static DnsResourceRecordsByPtr Empty;
             int mRRType;
             DnsStub& mStub;

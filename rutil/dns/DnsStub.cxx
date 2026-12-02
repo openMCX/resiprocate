@@ -563,6 +563,30 @@ DnsStub::Query::go()
    }
 }
 
+bool
+DnsStub::Query::answerFromHostFile()
+{
+   in_addr address;
+   if (!mStub.mDnsProvider->hostFileLookup(mTarget.c_str(), address))
+   {
+      return false;
+   }
+   mStub.cache(mTarget, address);
+   mReQuery = 0;
+   DnsResourceRecordsByPtr result;
+   int queryStatus = 0;
+
+   mStub.mRRCache.lookup(mTarget, mRRType, mProto, result, queryStatus);
+   if (mTransform)
+   {
+      mTransform->transform(mTarget, mRRType, result);
+   }
+   mResultConverter->notifyUser(mTarget, queryStatus, mStub.errorMessage(queryStatus), result, mSink);
+   mStub.removeQuery(this);
+   delete this;
+   return true;
+}
+
 void
 DnsStub::Query::process(int status, const unsigned char* abuf, const int alen)
 {
@@ -576,26 +600,9 @@ DnsStub::Query::process(int status, const unsigned char* abuf, const int alen)
          case ARES_ENOTFOUND:
          case ARES_ENOTIMP:
          case ARES_EREFUSED:
-            if(mRRType == T_A)
+            if(mRRType == T_A && answerFromHostFile())
             {
-               in_addr address;
-               if (mStub.mDnsProvider->hostFileLookup(mTarget.c_str(), address))
-               {
-                  mStub.cache(mTarget, address);
-                  mReQuery = 0;
-                  DnsResourceRecordsByPtr result;
-                  int queryStatus = 0;
-
-                  mStub.mRRCache.lookup(mTarget, mRRType, mProto, result, queryStatus);
-                  if (mTransform)
-                  {
-                     mTransform->transform(mTarget, mRRType, result);
-                  }
-                  mResultConverter->notifyUser(mTarget, queryStatus, mStub.errorMessage(queryStatus), result, mSink);
-                  mStub.removeQuery(this);
-                  delete this;
-                  return;
-               }
+               return;
             }
             try
             {
@@ -612,6 +619,15 @@ DnsStub::Query::process(int status, const unsigned char* abuf, const int alen)
 
          case ARES_ECONNREFUSED:
          case ARES_ETIMEOUT:
+            // Modified by OpenMCX, 2026-12-02 (hosts file when no DNS server answers): the bundled ares ends a
+            // query with ARES_ECONNREFUSED when every server answered SERVFAIL, NOTIMP or REFUSED or could not be
+            // reached, and with ARES_ETIMEOUT when none answered. An A query then also takes the hosts file, as for
+            // the other failures above; before, a name only in the hosts file (a container's extra host, for
+            // example) did not resolve when the DNS server answered SERVFAIL for it.
+            if(mRRType == T_A && answerFromHostFile())
+            {
+               return;
+            }
             ErrLog (<< "Connection error " << mStub.errorMessage(status) << " for " << mTarget);
             break;
          case ARES_EBADRESP:
